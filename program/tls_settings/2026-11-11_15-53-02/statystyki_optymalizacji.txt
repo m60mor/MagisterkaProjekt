@@ -1,0 +1,58 @@
+Statystyki optymalizacji rojowej (PSO), tryb zwykły
+===================================================
+
+Ustawienia
+----------
+Data i godzina uruchomienia : 2026-11-11 14:02:41
+Algorytm                    : PSO
+Liczba osobników            : 40
+Liczba iteracji (maks.)     : 15
+Cierpliwość                 : 8
+Rozrzut początkowy [s]      : 8.0
+Procesy równoległe          : 10
+Okno godzin                 : 00:00-00:15
+Rozgrzewka                  : 0 min
+Mnożnik natężenia           : 1.00
+Ziarna ruchu                : [42, 53, 89]
+Ziarna oceny                : (11, 22)
+Ziarna walidacji            : (33, 44)
+Przebiegów na kandydata     : 6
+Koordynacja skrzyżowań      : both
+Zakres czasu fazy [s]       : 10 - 60
+Wymiary przeszukiwania      : 28
+Próg poprawy (MIN_GAIN)     : 0%
+Układ bazowy                : programy świateł z sieci
+
+Wynik bazowy (punkt odniesienia, iteracja 0): 389251
+
+Statystyki iteracji
+-------------------
+Iteracja  Najlepszy wynik  Zmiana wzgl. bazowego     Min  Średnia     Maks  Lepszych od bazowego
+--------  ---------------  ---------------------  ------  -------  -------  --------------------
+       1           361210                  -7.2%  361210   408255  1069344                 14/40
+       2           350138                 -10.0%  350138   368487   395655                 39/40
+       3           336856                 -13.5%  336856   353164   375040                 40/40
+       4           336856                 -13.5%  338954   347618   358202                 40/40
+       5           336822                 -13.5%  336822   344408   361853                 40/40
+       6           332608                 -14.6%  332608   340329   350374                 40/40
+       7           326141                 -16.2%  326141   339928   357284                 40/40
+       8           322488                 -17.2%  322488   335535   348152                 40/40
+       9           321142                 -17.5%  321142   331951   345306                 40/40
+      10           317534                 -18.4%  317534   328562   343336                 40/40
+      11           314475                 -19.2%  314475   323990   337862                 40/40
+      12           308136                 -20.8%  308136   319796   356105                 40/40
+      13           306825                 -21.2%  306825   315796   348624                 40/40
+      14           306825                 -21.2%  307176   313657   328948                 40/40
+      15           306825                 -21.2%  306925   313852   324710                 40/40
+
+* Wyniki to łączny czas oczekiwania pojazdów w oknie (mniej = lepiej), średnia z 6 przebiegów. Kolumny Min, Średnia i Maks opisują oceny wszystkich kandydatów w danej iteracji.
+
+Wynik końcowy
+-------------
+Najlepszy wynik z treningu                                   : 306825 (-21.2% względem bazowego)
+Decyzja                                                      : walidacja na ziarnach (33, 44): bazowy 404837, najlepszy 324981 (-19.7%) - zmiana przyjęta
+Wybrane ustawienia                                           : zoptymalizowane
+Wynik wybranych ustawień (ziarna oceny)                      : 306825
+Plik układu świateł                                          : C:\Users\user\Desktop\MagisterkaProjekt\program\tls_settings\2026-11-11_15-53-02\uklad_zwykly.json
+Czas oczekiwania wybranych ustawień (średnia z 6 przebiegów) : 307738 (-20.9% względem bazowego)
+Średnia prędkość                                             : wybrane 38.66 km/h, bazowe 38.46 km/h

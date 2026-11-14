@@ -1,0 +1,192 @@
+{
+ "format": "sumo_optimizer_layout",
+ "version": 1,
+ "mode": "zwykly",
+ "window": "00:00-00:10",
+ "source": "optymalizacja rojowa (PSO), tryb zwykły",
+ "tls": {
+  "28898003": {
+   "states": [
+    "GGggrrrrGGggrr",
+    "yyggrrrryyggrr",
+    "rrGGrrrrrrGGrr",
+    "rryyrrrrrryyrr",
+    "rrrrGGggrrrrGG",
+    "rrrrGGggrrrryy",
+    "rrrrGGGGrrrrrr",
+    "rrrryyyyrrrrrr"
+   ]
+  },
+  "29017189": {
+   "states": [
+    "GggGGrrrrr",
+    "Gggyyrrrrr",
+    "GGGrrrrrrr",
+    "yyyrrrrrrr",
+    "rrrrrGGGGG",
+    "rrrrryyyyy"
+   ]
+  },
+  "29018448": {
+   "states": [
+    "GGrrrrrGgg",
+    "yyrrrrrGgg",
+    "rrrrrrrGGG",
+    "rrrrrrryyy",
+    "rrGGGGGrrr",
+    "rryyyyyrrr"
+   ]
+  },
+  "cluster2133755558_611597529_611597548_611597557_#1more": {
+   "states": [
+    "GgrrGGG",
+    "Ggrryyy",
+    "GGrrrrr",
+    "yyrrrrr",
+    "rrrrrrr",
+    "rrGGGrr",
+    "rryyyrr",
+    "rrrrrrr"
+   ]
+  },
+  "cluster28897999_29017183": {
+   "states": [
+    "GGggrrrGGGrrr",
+    "GGggrrryyyrrr",
+    "GGGGrrrrrrrrr",
+    "yyyyrrrrrrrrr",
+    "rrrrrrrrrrrrr",
+    "rrrrGGgrrrGGg",
+    "rrrryygrrryyg",
+    "rrrrrrGrrrrrG",
+    "rrrrrryrrrrry",
+    "rrrrrrrrrrrrr"
+   ]
+  },
+  "29017187": {
+   "states": [
+    "GGrrrrGgg",
+    "yyrrrrGgg",
+    "rrrrrrGGG",
+    "rrrrrryyy",
+    "rrGGGGrrr",
+    "rryyyyrrr"
+   ]
+  },
+  "29402527": {
+   "states": [
+    "GGGgGrrrr",
+    "yyyyGrrrr",
+    "rrrrGGGGG",
+    "rrrrGyyyy"
+   ]
+  },
+  "GS_29015376": {
+   "states": [
+    "GGgGrrrGr",
+    "yyyGrrrGr",
+    "rrrGGGGGr",
+    "rrryyyyGr",
+    "GrrrrrrGG",
+    "GrrrrrrGy"
+   ]
+  },
+  "29018671": {
+   "states": [
+    "GGGrr",
+    "yyyrr",
+    "rrrGG",
+    "rrryy"
+   ]
+  }
+ },
+ "layouts": [
+  {
+   "from": "00:00",
+   "to": "00:10",
+   "durations": {
+    "28898003": [
+     34.2,
+     3.0,
+     6.0,
+     3.0,
+     33.0,
+     3.0,
+     6.0,
+     3.0
+    ],
+    "29017189": [
+     38.0,
+     3.0,
+     6.0,
+     3.0,
+     37.0,
+     3.0
+    ],
+    "29018448": [
+     34.9,
+     3.0,
+     6.0,
+     3.0,
+     35.3,
+     3.0
+    ],
+    "cluster2133755558_611597529_611597548_611597557_#1more": [
+     35.6,
+     3.0,
+     6.0,
+     3.0,
+     2.0,
+     36.0,
+     3.0,
+     1.0
+    ],
+    "cluster28897999_29017183": [
+     27.7,
+     3.0,
+     6.0,
+     3.0,
+     2.0,
+     31.9,
+     3.0,
+     6.0,
+     3.0,
+     1.0
+    ],
+    "29017187": [
+     26.1,
+     3.0,
+     6.0,
+     3.0,
+     44.6,
+     3.0
+    ],
+    "29402527": [
+     41.1,
+     3.0,
+     41.2,
+     3.0
+    ],
+    "GS_29015376": [
+     24.2,
+     3.0,
+     17.8,
+     3.0,
+     25.1,
+     3.0
+    ],
+    "29018671": [
+     42.0,
+     3.0,
+     42.0,
+     3.0
+    ]
+   }
+  }
+ ],
+ "scenario": {
+  "window": "00:00-00:10",
+  "warmup_s": 0,
+  "multiplier": 1.0
+ }
+}

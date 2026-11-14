@@ -334,12 +334,14 @@ class FramePacer:
 # ============================================================
 
 def run_simulation(phase_durations=None, layout=None, route_file=None, end_time=None,
-                   measure_from=0.0, control=None, seed=None):
+                   measure_from=0.0, control=None, seed=None, base_plan=None, schedule=None):
     """Przebieg bez podglądu. Zwraca (suma czasu oczekiwania, śr. prędkość w m/s).
     end_time: koniec symulacji w s (brak = do dojazdu wszystkich pojazdów).
     measure_from: wcześniejsze sekundy (rozgrzewka) nie wchodzą do wyniku.
     control: RunControl do wstrzymywania/anulowania (sprawdzany co 10 kroków).
-    seed: ziarno losowe SUMO (brak = domyślne)."""
+    seed: ziarno losowe SUMO (brak = domyślne).
+    base_plan: układ z pliku stosowany na początku (czasy wszystkich faz).
+    schedule: [(czas symulacji, układ)] — zmiany układu z pliku w trakcie przebiegu."""
     cmd = ["sumo", "-n", NET_FILE, "-r", route_file, "--no-step-log"]
     if seed is not None:
         cmd += ["--seed", str(seed)]
@@ -347,7 +349,10 @@ def run_simulation(phase_durations=None, layout=None, route_file=None, end_time=
     total_wait = 0.0
     total_speed_samples = 0.0
     n_speed_samples = 0
+    pending = list(schedule or [])
     try:
+        if base_plan:
+            apply_plan(conn, base_plan)
         if phase_durations is not None and layout is not None:
             apply_durations(layout, phase_durations, conn)
         steps = 0
@@ -359,6 +364,8 @@ def run_simulation(phase_durations=None, layout=None, route_file=None, end_time=
                 break
             conn.simulationStep()
             t = conn.simulation.getTime()
+            while pending and t >= pending[0][0]:
+                apply_plan(conn, pending.pop(0)[1])
             if t > measure_from:
                 for veh_id in conn.vehicle.getIDList():
                     total_wait += conn.vehicle.getWaitingTime(veh_id)
@@ -375,7 +382,8 @@ def run_simulation(phase_durations=None, layout=None, route_file=None, end_time=
 
 
 def replay_simulation(phase_durations, layout, tls_ids, frame_cb, speed_factor,
-                      end_time=None, route_file=None, clock_offset=0.0, control=None, seed=None):
+                      end_time=None, route_file=None, clock_offset=0.0, control=None, seed=None,
+                      base_plan=None):
     """Odtwarza przebieg w podglądzie aplikacji (klatki przekazywane przez frame_cb).
     clock_offset: przesunięcie, dzięki któremu podgląd pokazuje godzinę z okna, a nie czas symulacji."""
     cmd = ["sumo", "-n", NET_FILE, "-r", route_file, "--no-step-log"]
@@ -383,6 +391,8 @@ def replay_simulation(phase_durations, layout, tls_ids, frame_cb, speed_factor,
         cmd += ["--seed", str(seed)]
     conn = start_sumo(cmd, "replay")
     try:
+        if base_plan:
+            apply_plan(conn, base_plan)
         if phase_durations is not None and layout is not None:
             apply_durations(layout, phase_durations, conn)
         tracker = VehicleTracker(conn)
@@ -623,6 +633,208 @@ def run_aco(evaluate_batch, dims, bounds, start_vector, start_score, cfg, on_ite
 
 
 ALGORITHMS = {"PSO": run_pso, "ABC": run_abc, "FA": run_fa, "ACO": run_aco}
+
+
+# ============================================================
+# --- Układy świateł: zapis do pliku i wczytywanie ---
+# ============================================================
+
+LAYOUT_FORMAT = "sumo_optimizer_layout"
+
+
+def read_program_snapshot(conn, tls_ids):
+    """Stany i czasy wszystkich faz (pierwszego programu) podanych sygnalizacji."""
+    states, durations = {}, {}
+    for tid in tls_ids:
+        prog = conn.trafficlight.getAllProgramLogics(tid)[0]
+        states[tid] = [ph.state for ph in prog.phases]
+        durations[tid] = [float(ph.duration) for ph in prog.phases]
+    return states, durations
+
+
+def vector_to_durations(layout, vector, base_durations):
+    """Wektor czasów strojonych faz -> czasy wszystkich faz każdej sygnalizacji
+    (fazy niestrojone zostają takie jak w base_durations)."""
+    out = {tid: list(d) for tid, d in base_durations.items()}
+    for tid, (start, idxs) in layout.items():
+        for k, idx in enumerate(idxs):
+            out[tid][idx] = round(float(vector[start + k]), 1)
+    return out
+
+
+def save_layout_file(path, mode, window_label, states, intervals, source, changes=None):
+    """Zapisuje układ świateł. intervals: [(od_s, do_s, {sygnalizacja: [czasy wszystkich faz]})],
+    czasy w sekundach od północy (None = cała doba). Jeden plik może opisywać wiele przedziałów."""
+    def fmt(x):
+        return None if x is None else format_time_of_day(x)
+    data = {
+        "format": LAYOUT_FORMAT, "version": 1, "mode": mode, "window": window_label, "source": source,
+        "tls": {tid: {"states": st} for tid, st in states.items()},
+        "layouts": [{"from": fmt(a), "to": fmt(b), "durations": d} for a, b, d in intervals],
+    }
+    if changes:
+        data["changes"] = [{"time": fmt(t), "time_s": round(float(t), 1), "durations": d} for t, d in changes]
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=1, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+class LayoutPlan:
+    """Układ świateł wczytany z pliku: przedziały czasu z czasami wszystkich faz każdej sygnalizacji.
+    Przedział bez godzin (from = None) obowiązuje przez cały czas."""
+
+    def __init__(self, intervals, states, source=""):
+        self.intervals = sorted(intervals, key=lambda iv: -1 if iv[0] is None else iv[0])
+        self.states = states
+        self.source = source
+
+    def tls_ids(self):
+        ids = set()
+        for _a, _b, d in self.intervals:
+            ids.update(d)
+        return sorted(ids)
+
+    def is_static(self):
+        return len(self.intervals) == 1 and self.intervals[0][0] is None
+
+    def at(self, t):
+        """Układ obowiązujący w chwili t (s od północy); poza zakresem — najbliższy przedział."""
+        chosen = self.intervals[0]
+        for iv in self.intervals:
+            if iv[0] is None or iv[0] <= t:
+                chosen = iv
+        return chosen[2]
+
+    def covers(self, t0, t1):
+        if self.is_static():
+            return True
+        ends = [iv[1] for iv in self.intervals if iv[1] is not None]
+        return self.intervals[0][0] <= t0 and bool(ends) and t1 <= max(ends)
+
+    def changes_between(self, t0, t1):
+        return [(iv[0], iv[2]) for iv in self.intervals if iv[0] is not None and t0 < iv[0] < t1]
+
+    def describe(self):
+        n = len(self.tls_ids())
+        if self.is_static():
+            return f"{self.source}: jeden układ dla {n} sygnalizacji"
+        ends = [iv[1] for iv in self.intervals if iv[1] is not None]
+        return (f"{self.source}: {len(self.intervals)} przedziałów "
+                f"{format_time_of_day(self.intervals[0][0])}–{format_time_of_day(max(ends) if ends else self.intervals[-1][0])}, "
+                f"{n} sygnalizacji")
+
+
+def _clean_durations(raw, where):
+    out = {}
+    for tid, lst in raw.items():
+        try:
+            vals = [float(x) for x in lst]
+        except (TypeError, ValueError):
+            raise ValueError(f"{where}: czasy faz sygnalizacji {tid} muszą być liczbami")
+        if not vals or any(v < 0 for v in vals):
+            raise ValueError(f"{where}: sygnalizacja {tid} ma pustą listę faz albo ujemne czasy")
+        out[str(tid)] = vals
+    return out
+
+
+def load_layout_files(paths):
+    """Wczytuje układ świateł: jeden plik wspólny (z tej aplikacji) albo kilka plików pojedynczych sygnalizacji."""
+    combined, singles = None, {}
+    for path in paths:
+        name = os.path.basename(path)
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise ValueError(f"{name}: to nie jest poprawny plik JSON z układem świateł.")
+        if isinstance(data, dict) and data.get("format") == LAYOUT_FORMAT:
+            if combined is not None or singles:
+                raise ValueError("Wybierz jeden plik z całym układem albo kilka plików pojedynczych sygnalizacji, nie oba rodzaje naraz.")
+            combined = (name, data)
+        elif isinstance(data, dict) and "tls_id" in data and "phases" in data:
+            if combined is not None:
+                raise ValueError("Wybierz jeden plik z całym układem albo kilka plików pojedynczych sygnalizacji, nie oba rodzaje naraz.")
+            singles[str(data["tls_id"])] = (name, data)
+        else:
+            raise ValueError(f"{name}: nieznany format pliku z układem świateł.")
+
+    if combined is not None:
+        name, data = combined
+        states = {tid: list(v.get("states", [])) for tid, v in data.get("tls", {}).items() if v.get("states")}
+        intervals = []
+        for k, lay in enumerate(data.get("layouts", [])):
+            a = parse_time_cell(lay["from"]) if lay.get("from") else None
+            b = parse_time_cell(lay["to"]) if lay.get("to") else None
+            if (lay.get("from") and a is None) or (lay.get("to") and b is None):
+                raise ValueError(f"{name}: niepoprawna godzina w przedziale {k + 1}")
+            intervals.append((a, b, _clean_durations(lay.get("durations", {}), f"{name}, przedział {k + 1}")))
+        if not intervals:
+            raise ValueError(f"{name}: plik nie zawiera żadnego układu.")
+        if any(iv[0] is None for iv in intervals) and len(intervals) > 1:
+            raise ValueError(f"{name}: przedziały bez godzin nie mogą współistnieć z przedziałami z godzinami.")
+        return LayoutPlan(intervals, states, name)
+
+    durations, states = {}, {}
+    for tid, (name, data) in singles.items():
+        phases = data["phases"]
+        durations[tid] = [ph["duration"] for ph in phases]
+        states[tid] = [ph["state"] for ph in phases if "state" in ph]
+    durations = _clean_durations(durations, "pliki sygnalizacji")
+    states = {t: st for t, st in states.items() if len(st) == len(durations[t])}
+    source = f"{len(singles)} plików sygnalizacji"
+    return LayoutPlan([(None, None, durations)], states, source)
+
+
+def apply_plan(conn, plan_durations):
+    """Ustawia czasy WSZYSTKICH faz programów stałoczasowych według układu z pliku."""
+    for tid, durs in plan_durations.items():
+        program = conn.trafficlight.getAllProgramLogics(tid)[0]
+        if getattr(program, "type", 0) not in (0, "0", "static"):
+            continue
+        for i, d in enumerate(durs[:len(program.phases)]):
+            program.phases[i].duration = round(float(d), 1)
+        conn.trafficlight.setProgramLogic(tid, program)
+
+
+def check_plan_against_net(plan, net_states, tls_ids):
+    """Porównuje plik z siecią. Zwraca (sygnalizacje do użycia, błędy, ostrzeżenia)."""
+    errors, warnings, usable = [], [], set()
+    in_plan = plan.tls_ids()
+    for tid in in_plan:
+        if tid not in net_states:
+            warnings.append(f"sygnalizacja {tid} z pliku nie występuje w sieci (albo nie steruje ruchem samochodowym) — pomijam")
+            continue
+        n_net = len(net_states[tid])
+        bad = False
+        for _a, _b, d in plan.intervals:
+            if tid in d and len(d[tid]) != n_net:
+                errors.append(f"{tid}: w pliku {len(d[tid])} faz, w sieci {n_net}")
+                bad = True
+                break
+        st = plan.states.get(tid)
+        if not bad and st is not None and list(st) != list(net_states[tid]):
+            errors.append(f"{tid}: stany faz w pliku różnią się od sieci (inna struktura sygnalizacji)")
+            bad = True
+        if not bad:
+            usable.add(tid)
+    missing = [t for t in tls_ids if t not in in_plan]
+    if missing:
+        warnings.append(f"w pliku nie ma {len(missing)} sygnalizacji z sieci ({', '.join(missing[:4])}"
+                        f"{' …' if len(missing) > 4 else ''}) — zostają ich programy z sieci")
+    if not usable and not errors:
+        errors.append("żadna sygnalizacja z pliku nie pasuje do sieci")
+    return usable, errors, warnings
+
+
+def build_run_plan(plan, usable, t0, t1, clock_offset):
+    """Układ na początku okna (base) i zmiany w trakcie okna jako [(czas symulacji, układ)]."""
+    def keep(d):
+        return {tid: d[tid] for tid in usable if tid in d}
+    base = keep(plan.at(t0))
+    schedule = [(a - clock_offset, keep(d)) for a, d in plan.changes_between(t0, t1)]
+    return base, sorted(schedule, key=lambda x: x[0])
 
 
 # ============================================================
@@ -1159,9 +1371,10 @@ class NetworkView(QWidget):
 def _batch_eval_task(args):
     """Wykonywana w osobnym procesie: pełna symulacja kandydata z danym ziarnem.
     Zwraca (suma czasu oczekiwania, śr. prędkość w m/s)."""
-    vector, layout, route_file, end_time, measure_from, seed = args
+    vector, layout, route_file, end_time, measure_from, seed, base_plan, schedule = args
     return run_simulation(vector, layout, route_file=route_file, end_time=end_time,
-                          measure_from=measure_from, control=_WORKER_CONTROL, seed=seed)
+                          measure_from=measure_from, control=_WORKER_CONTROL, seed=seed,
+                          base_plan=base_plan, schedule=schedule)
 
 
 class BatchOptimizationWorker(QThread):
@@ -1181,7 +1394,7 @@ class BatchOptimizationWorker(QThread):
         self.show_best_each_iter = show_best_each_iter
         self.speed_factor = speed_factor
         self.tls_candidates = tls_candidates
-        self.window_spec = window_spec    # wymagane: profil natężenia, okno godzin, rozgrzewka, mnożnik
+        self.window_spec = window_spec    # wymagane: profil natężenia, okno godzin, rozgrzewka, mnożnik, opcjonalnie plan
         self.n_processes = n_processes
         # zdarzenia współdzielone z procesami potomnymi: pauza i anulowanie działają też w trakcie symulacji
         self._ctx = mp.get_context("spawn")
@@ -1192,6 +1405,8 @@ class BatchOptimizationWorker(QThread):
         self._pool = None
         self._scenario = None
         self._layout = None
+        self._base_plan = None
+        self._schedule = []
 
     def log(self, msg):
         self.log_signal.emit(str(msg))
@@ -1215,13 +1430,14 @@ class BatchOptimizationWorker(QThread):
         else:
             self.finished_signal.emit(*result)
 
-    def _evaluate(self, vectors, seeds):
+    def _evaluate(self, vectors, seeds, use_schedule=False):
         """Pełne symulacje (wektor x ziarno) rozdzielane między procesy.
         Zwraca dla każdego wektora (średnia suma czasu oczekiwania, średnia prędkość) po ziarnach.
-        Wektor None oznacza program z sieci."""
+        Wektor None oznacza program z sieci (albo układ z pliku); use_schedule dodaje zmiany układu z pliku w oknie."""
         self.control.checkpoint()
         sc, layout = self._scenario, self._layout
-        tasks = [(v, layout, sc["route_file"], sc["end_time"], sc["measure_from"], seed)
+        tasks = [(v, layout, sc["route_file"], sc["end_time"], sc["measure_from"], seed, self._base_plan,
+                  (self._schedule if (use_schedule and v is None) else None))
                  for v in vectors for seed in seeds]
         results = list(self._pool.map(_batch_eval_task, tasks))
         k = len(seeds)
@@ -1235,11 +1451,12 @@ class BatchOptimizationWorker(QThread):
                  f"rozgrzewka {ws['warmup'] / 60:.0f} min, mnożnik natężenia {ws['multiplier']:.2f}")
         scenario = generate_window_routes(ws["profile"], ws["t0"], ws["t1"],
                                           ws["warmup"], ws["multiplier"], self.log)
-        meta = {"window": f"{format_time_of_day(ws['t0'])}-{format_time_of_day(ws['t1'])}",
-                "warmup_s": ws["warmup"], "multiplier": ws["multiplier"]}
+        window_label = f"{format_time_of_day(ws['t0'])}-{format_time_of_day(ws['t1'])}"
+        meta = {"window": window_label, "warmup_s": ws["warmup"], "multiplier": ws["multiplier"]}
         self._scenario = scenario
         self.control.checkpoint()
 
+        plan = ws.get("plan")
         conn = start_sumo(["sumo", "-n", NET_FILE, "-r", scenario["route_file"], "--no-step-log"], "setup")
         try:
             known = set(conn.trafficlight.getIDList())
@@ -1248,8 +1465,26 @@ class BatchOptimizationWorker(QThread):
                 self.log("Nie znaleziono sygnalizacji sterujących ruchem samochodowym.")
                 return None
             self.log(f"Skrzyżowania: {car_relevant_tls}")
+
+            if plan is not None:
+                net_states, _ = read_program_snapshot(conn, car_relevant_tls)
+                usable, errors, warnings = check_plan_against_net(plan, net_states, car_relevant_tls)
+                for w_ in warnings:
+                    self.log("UWAGA: " + w_)
+                if errors:
+                    for e in errors:
+                        self.log("BŁĄD układu świateł: " + e)
+                    return None
+                self._base_plan, self._schedule = build_run_plan(plan, usable, ws["t0"], ws["t1"],
+                                                                 scenario["clock_offset"])
+                apply_plan(conn, self._base_plan)
+                self.log(f"Układ świateł z pliku: {plan.describe()}")
+                if not plan.covers(ws["t0"], ws["t1"]):
+                    self.log("UWAGA: okno wykracza poza zakres układu z pliku — dla brakujących godzin używam najbliższego przedziału.")
+
             layout, dims = build_tls_layout(car_relevant_tls, self.log, conn, min_tunable=self.bounds[0])
             baseline_vector = build_baseline_vector(layout, car_relevant_tls, conn)
+            states, base_durations = read_program_snapshot(conn, car_relevant_tls)
         finally:
             close_conn(conn)
 
@@ -1267,24 +1502,32 @@ class BatchOptimizationWorker(QThread):
             replay_simulation(vector, layout, car_relevant_tls, self.frame_signal.emit, self.speed_factor,
                               end_time=end_time, route_file=scenario["route_file"],
                               clock_offset=scenario["clock_offset"], control=self.control,
-                              seed=EVAL_SEEDS[0])
+                              seed=EVAL_SEEDS[0], base_plan=self._base_plan)
 
         self.log(f"Wymiary przeszukiwania: {dims} (skrzyżowań do strojenia: {len(self.cfg['groups'])})")
         self._pool = make_pool(self._ctx, self.n_processes, self.control)
         self.log(f"Procesy równoległe: {self.n_processes}; ziarna oceny: {EVAL_SEEDS}, ziarna walidacji: {VALIDATION_SEEDS}")
 
-        # program z sieci oraz te same ustawienia zastosowane przez TraCI (kontrola spójności), po 2 ziarnach
+        # program z sieci (albo układ z pliku) oraz te same ustawienia zastosowane przez TraCI (kontrola spójności)
         self.log("Liczę wynik bazowy...")
-        (baseline_wait, baseline_speed), (control_wait, _) = self._evaluate([None, baseline_vector], EVAL_SEEDS)
+        (static_wait, static_speed), (control_wait, _) = self._evaluate([None, baseline_vector], EVAL_SEEDS)
+        if self._schedule:
+            self.log(f"Układ z pliku zmienia się w oknie {len(self._schedule)} razy — wynik bazowy uwzględnia te zmiany, "
+                     f"a kandydaci mają jeden układ na całe okno.")
+            (baseline_wait, baseline_speed), = self._evaluate([None], EVAL_SEEDS, use_schedule=True)
+        else:
+            baseline_wait, baseline_speed = static_wait, static_speed
         self.log(f"Bazowy całkowity czas oczekiwania (średnia z {len(EVAL_SEEDS)} ziaren): {baseline_wait:.3f}")
         start_score = baseline_wait
-        if baseline_wait and abs(control_wait / baseline_wait - 1) > 0.01:
+        if static_wait and abs(control_wait / static_wait - 1) > 0.01:
             self.log(f"UWAGA: ustawienia bazowe zastosowane przez TraCI dają inny wynik ({control_wait:.0f}, "
-                     f"{(control_wait / baseline_wait - 1) * 100:+.1f}% względem programu z sieci). "
-                     f"Kandydaci są porównywani z wynikiem kontrolnym.")
-            start_score = control_wait
+                     f"{(control_wait / static_wait - 1) * 100:+.1f}% względem programu bazowego).")
+            if not self._schedule:
+                self.log("Kandydaci są porównywani z wynikiem kontrolnym.")
+                start_score = control_wait
         else:
-            self.log(f"Kontrola spójności: ustawienia bazowe zastosowane przez TraCI dają ten sam wynik ({control_wait:.0f}).")
+            self.log(f"Kontrola spójności: ustawienia bazowe zastosowane przez TraCI dają ten sam wynik "
+                     f"co program bazowy bez zmian w oknie ({control_wait:.0f} vs {static_wait:.0f}).")
         self.best_so_far = start_score
         ref = start_score if start_score else 1.0
 
@@ -1334,7 +1577,11 @@ class BatchOptimizationWorker(QThread):
                      "Spróbuj większej liczby osobników/iteracji, mniejszego rozrzutu początkowego lub innego algorytmu.")
         else:
             self.log(f"Walidacja na nowych ziarnach {VALIDATION_SEEDS}...")
-            (ctrl_v, _), (best_v, _) = self._evaluate([baseline_vector, best_vector], VALIDATION_SEEDS)
+            if self._schedule:
+                (ctrl_v, _), = self._evaluate([None], VALIDATION_SEEDS, use_schedule=True)
+                (best_v, _), = self._evaluate([best_vector], VALIDATION_SEEDS)
+            else:
+                (ctrl_v, _), (best_v, _) = self._evaluate([baseline_vector, best_vector], VALIDATION_SEEDS)
             if best_v < ctrl_v * (1 - MIN_GAIN):
                 self.log(f"Zmiana potwierdzona na nowych ziarnach ({best_v:.0f} vs {ctrl_v:.0f}) — przyjmuję.")
                 final_vector, final_score = best_vector, best_score
@@ -1344,6 +1591,11 @@ class BatchOptimizationWorker(QThread):
         final_vector = np.round(final_vector, 1)
         self.log(f"Wybrane ustawienia ({self.algo_name}): {final_score:.3f}")
         write_tls_settings(layout, final_vector, OUTPUT_DIR, self.log, scenario["route_file"], meta=meta)
+        layout_path = os.path.join(OUTPUT_DIR, "uklad_zwykly.json")
+        save_layout_file(layout_path, "zwykly", window_label, states,
+                         [(ws["t0"], ws["t1"], vector_to_durations(layout, final_vector, base_durations))],
+                         f"optymalizacja rojowa ({self.algo_name}), tryb zwykły")
+        self.log(f"Zapisano układ świateł dla okna {window_label}: {layout_path}")
 
         (opt_wait, opt_speed), = self._evaluate([final_vector], EVAL_SEEDS)
         self.log(f"Zoptymalizowany czas oczekiwania (średnia z {len(EVAL_SEEDS)} ziaren): {opt_wait:.3f}, "
@@ -1393,11 +1645,13 @@ class BinStats:
 def _eval_task(args):
     """Wykonywana w osobnym procesie: jedna krótka symulacja od zapisanego stanu.
     Zwraca liczbę sekund stania pojazdów w oknie oceny."""
-    candidate, layout, route_file, state_path, seed, window = args
+    candidate, layout, route_file, state_path, seed, window, base_plan = args
     cmd = ["sumo", "-n", NET_FILE, "-r", route_file, "--no-step-log",
            "--seed", str(seed), "--load-state", state_path]
     conn = start_sumo(cmd, "eval")
     try:
+        if base_plan:
+            apply_plan(conn, base_plan)
         apply_durations(layout, candidate, conn)
         stopped = 0
         for _ in range(window):
@@ -1432,6 +1686,7 @@ class ContinuousWorker(QThread):
         self.tls_candidates = tls_candidates
         self.window_spec = window_spec
         self._route_file = None
+        self._base_plan = None
         self._ctx = mp.get_context("spawn")
         running = self._ctx.Event()
         running.set()
@@ -1447,7 +1702,7 @@ class ContinuousWorker(QThread):
     def _evaluate_batch(self, vectors, layout, state_path, seeds):
         """Zadania (wektor x ziarno) rozdzielane między procesy; wynik wektora = średnia po ziarnach."""
         self.control.checkpoint()
-        tasks = [(vec, layout, self._route_file, state_path, seed, self.eval_window) for vec in vectors for seed in seeds]
+        tasks = [(vec, layout, self._route_file, state_path, seed, self.eval_window, self._base_plan) for vec in vectors for seed in seeds]
         results = list(self._pool.map(_eval_task, tasks))
         k = len(seeds)
         return [float(np.mean(results[i * k:(i + 1) * k])) for i in range(len(vectors))]
@@ -1511,6 +1766,28 @@ class ContinuousWorker(QThread):
                 return
 
             self.log(f"Skrzyżowania: {tls_ids}")
+
+            # układ z pliku: obie symulacje startują z układu na początku okna, bazowa dodatkowo śledzi jego zmiany
+            plan = ws.get("plan")
+            baseline_schedule = []
+            if plan is not None:
+                net_states, _ = read_program_snapshot(live, tls_ids)
+                usable, errors, warnings = check_plan_against_net(plan, net_states, tls_ids)
+                for w_ in warnings:
+                    self.log("UWAGA: " + w_)
+                if errors:
+                    for e in errors:
+                        self.log("BŁĄD układu świateł: " + e)
+                    return
+                self._base_plan, baseline_schedule = build_run_plan(plan, usable, t0, ws["t1"], clock_offset)
+                apply_plan(live, self._base_plan)
+                apply_plan(baseline, self._base_plan)
+                self.log(f"Układ świateł z pliku: {plan.describe()}")
+                if baseline_schedule:
+                    self.log(f"Układ z pliku zmienia się w oknie {len(baseline_schedule)} razy — śledzi to wersja bazowa.")
+                if not plan.covers(t0, ws["t1"]):
+                    self.log("UWAGA: okno wykracza poza zakres układu z pliku — dla brakujących godzin używam najbliższego przedziału.")
+
             layout, dims = build_tls_layout(tls_ids, self.log, live, min_tunable=lo)
             if dims == 0:
                 self.log("Brak faz do strojenia przy tej minimalnej długości fazy.")
@@ -1523,6 +1800,23 @@ class ContinuousWorker(QThread):
             lo_vec = np.minimum(original, np.maximum(lo, original - MAX_DEVIATION))
             hi_vec = np.maximum(original, np.minimum(hi, original + MAX_DEVIATION))
 
+            # zapis układu świateł dla każdego przedziału 15-minutowego (aktualizowany co przedział)
+            states, base_durations = read_program_snapshot(live, tls_ids)
+            layout_path = os.path.join(OUTPUT_DIR, "uklad_ciagly.json")
+            window_label = f"{format_time_of_day(t0)}-{format_time_of_day(ws['t1'])}"
+            bin_layouts = [vector_to_durations(layout, current_durations, base_durations)]
+            layout_changes = []
+
+            def write_layout():
+                ivs = []
+                for k, durs in enumerate(bin_layouts):
+                    a = t0 + k * BIN_SECONDS
+                    ivs.append((a, min(a + BIN_SECONDS, ws["t1"]), durs))
+                save_layout_file(layout_path, "ciagly", window_label, states, ivs,
+                                 f"optymalizacja rojowa ({self.algo_name}), tryb ciągły", layout_changes)
+
+            write_layout()
+
             self._pool = make_pool(self._ctx, self.n_processes, self.control)
             self.log(f"Algorytm: {self.algo_name}, procesy równoległe: {self.n_processes}")
 
@@ -1532,10 +1826,12 @@ class ContinuousWorker(QThread):
             opt_stats = BinStats()
             base_stats = BinStats()
             current_bin = 0
+            pending_bin = None
             next_opt_time = warm + self.opt_interval   # dostrajanie zaczyna się po rozgrzewce
 
             self.log(f"Rozpoczynam ciągłą symulację {format_time_of_day(t0)} - {format_time_of_day(ws['t1'])} "
                      f"(wersja zoptymalizowana + bazowa)...")
+            self.log(f"Układ świateł dla każdego przedziału zapisuję w: {layout_path}")
 
             while True:
                 if self.control.checkpoint():
@@ -1543,6 +1839,10 @@ class ContinuousWorker(QThread):
                 live.simulationStep()
                 baseline.simulationStep()
                 t = live.simulation.getTime()
+
+                while baseline_schedule and t >= baseline_schedule[0][0]:
+                    apply_plan(baseline, baseline_schedule.pop(0)[1])
+                    self.log(f"  (bazowa) zmiana układu z pliku o {format_time_of_day(t + clock_offset)}")
 
                 live_res = live_tracker.update()
                 base_res = base_tracker.update()
@@ -1560,6 +1860,7 @@ class ContinuousWorker(QThread):
                     opt_stats.reset()
                     base_stats.reset()
                     current_bin += 1
+                    pending_bin = current_bin
 
                 if pacer.due():
                     self.frame_signal.emit(build_frame(live, live_res, tls_ids, t + clock_offset),
@@ -1584,12 +1885,21 @@ class ContinuousWorker(QThread):
                     if new_durations is not current_durations:
                         current_durations = new_durations
                         apply_durations(layout, current_durations, live)
+                        layout_changes.append((t + clock_offset,
+                                               vector_to_durations(layout, current_durations, base_durations)))
 
                     try:
                         os.remove(state_path)
                     except OSError:
                         pass
                     pacer.reset(t)   # po dostrajaniu nie nadrabiamy zaległości w czasie rzeczywistym
+
+                # układ obowiązujący na początku nowego przedziału (po ewentualnym dostrojeniu o tej samej godzinie)
+                if pending_bin is not None:
+                    if t0 + pending_bin * BIN_SECONDS < ws["t1"]:
+                        bin_layouts.append(vector_to_durations(layout, current_durations, base_durations))
+                        write_layout()
+                    pending_bin = None
 
                 if t >= sim_end:
                     self.log("Osiągnięto koniec okna godzin.")
@@ -1598,9 +1908,11 @@ class ContinuousWorker(QThread):
             if opt_stats.vehicles or base_stats.vehicles:      # niepełny ostatni przedział
                 self.bin_signal.emit(current_bin, format_time_of_day(t0 + current_bin * BIN_SECONDS),
                                      opt_stats.summary(), base_stats.summary())
+            write_layout()
+            self.log(f"Zapisano układy świateł dla {len(bin_layouts)} przedziałów: {layout_path}")
 
         except StopRequested:
-            self.log("Zatrzymano na żądanie.")
+            self.log("Zatrzymano na żądanie (układy zapisane do tej pory są w pliku).")
         except traci.exceptions.FatalTraCIError as e:
             self.log(f"Połączenie z SUMO zostało przerwane: {e}")
         except Exception as e:
@@ -2005,6 +2317,7 @@ class MainWindow(QMainWindow):
         self._swarm_active = False
         self._swarm_running_mode = None
         self._act_active = False
+        self.layout_plan = None
         self.setWindowTitle("Optymalizacja sygnalizacji świetlnej — SUMO")
         self.resize(1500, 980)
 
@@ -2114,6 +2427,22 @@ class MainWindow(QMainWindow):
         top_row.addWidget(self.swarm_demand, 3)
         layout.addLayout(top_row)
 
+        # --- układ świateł z pliku (opcjonalny): zastępuje programy z sieci jako układ bazowy ---
+        plan_row = QHBoxLayout()
+        plan_row.addWidget(QLabel("Układ świateł z pliku:"))
+        self.plan_load_button = QPushButton("Wczytaj…")
+        self.plan_load_button.setToolTip("Plik zapisany przez aplikację (uklad_zwykly.json / uklad_ciagly.json) albo kilka "
+                                         "plików pojedynczych sygnalizacji z tls_settings. Staje się układem bazowym.")
+        self.plan_load_button.clicked.connect(self.load_layout_clicked)
+        plan_row.addWidget(self.plan_load_button)
+        self.plan_clear_button = QPushButton("Wyczyść")
+        self.plan_clear_button.clicked.connect(self.clear_layout_clicked)
+        plan_row.addWidget(self.plan_clear_button)
+        self.plan_label = QLabel("")
+        plan_row.addWidget(self.plan_label, 1)
+        layout.addLayout(plan_row)
+        self._show_layout_plan()
+
         # --- przyciski ---
         buttons_row = QHBoxLayout()
         self.swarm_start_button = QPushButton("Uruchom optymalizację")
@@ -2170,6 +2499,30 @@ class MainWindow(QMainWindow):
         self.swarm_demand.changed.connect(self._refresh_swarm_buttons)
         return widget
 
+    def _show_layout_plan(self):
+        if self.layout_plan is None:
+            self.plan_label.setText("brak — bazą są programy świateł z sieci")
+            self.plan_label.setToolTip("")
+        else:
+            self.plan_label.setText(self.layout_plan.describe())
+            self.plan_label.setToolTip("Układ z pliku jest układem bazowym: od niego startuje optymalizacja i z nim są porównywane wyniki.")
+        self.plan_clear_button.setEnabled(self.layout_plan is not None)
+
+    def load_layout_clicked(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, "Wczytaj układ świateł", "", "Układ świateł (*.json)")
+        if not paths:
+            return
+        try:
+            self.layout_plan = load_layout_files(paths)
+        except Exception as e:
+            QMessageBox.warning(self, "Nie można wczytać układu świateł", f"{type(e).__name__}: {e}")
+            return
+        self._show_layout_plan()
+
+    def clear_layout_clicked(self):
+        self.layout_plan = None
+        self._show_layout_plan()
+
     def _set_field_visible(self, field, visible):
         field.setVisible(visible)
         label = self.swarm_form.labelForField(field)
@@ -2217,6 +2570,7 @@ class MainWindow(QMainWindow):
                                 "Wczytaj dane o natężeniu ruchu i wybierz dozwolone okno godzin.")
             return
         mode = self.swarm_mode_combo.currentData()
+        spec["plan"] = self.layout_plan
         self.swarm_log_output.clear()
         self._swarm_active = True
         self._swarm_running_mode = mode
