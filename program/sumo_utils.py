@@ -193,14 +193,44 @@ def vector_to_durations(layout, vector, base_durations):
 # --- Uruchamianie SUMO ---
 # ============================================================
 
+def _start_sumo_fast(cmd, label, timeout=120.0):
+    """Uruchamia SUMO i łączy się z nim pętlą sprawdzającą co 20 ms. Standardowe traci.start czeka po
+    każdej nieudanej próbie stałą 1 s (i wypisuje „Retrying in 1 seconds”), a SUMO nigdy nie jest gotowe
+    przy pierwszej próbie, więc każda symulacja traciła co najmniej sekundę."""
+    import socket
+    import subprocess
+    from traci import connection as traci_connection
+    port = sumolib.miscutils.getFreeSocketPort()
+    proc = subprocess.Popen(list(cmd) + ["--remote-port", str(port)])
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            try:
+                return traci_connection.Connection("localhost", port, proc, None, True, label)
+            except socket.error:
+                if proc.poll() is not None:
+                    raise RuntimeError(f"SUMO zakończył pracę przed połączeniem (kod {proc.returncode})")
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.02)
+    except BaseException:
+        if proc.poll() is None:
+            proc.kill()
+        raise
+
+
 def start_sumo(cmd, prefix, attempts=4):
-    """Uruchamia SUMO z unikalną etykietą połączenia (bez kolizji 'already active')."""
+    """Uruchamia SUMO z unikalną etykietą połączenia (bez kolizji 'already active').
+    Używa szybkiego łączenia; gdyby wersja TraCI miała inny interfejs, wraca do traci.start."""
     last_error = None
     for attempt in range(attempts):
         label = f"{prefix}_{os.getpid()}_{time.time_ns()}"
         try:
-            traci.start(cmd, port=sumolib.miscutils.getFreeSocketPort(), label=label)
-            return traci.getConnection(label)
+            try:
+                return _start_sumo_fast(cmd, label)
+            except (TypeError, AttributeError, ImportError):
+                traci.start(cmd, port=sumolib.miscutils.getFreeSocketPort(), label=label)
+                return traci.getConnection(label)
         except Exception as e:
             last_error = e
             time.sleep(0.3 * (attempt + 1))
