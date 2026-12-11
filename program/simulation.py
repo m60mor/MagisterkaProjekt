@@ -170,38 +170,3 @@ def run_simulation(phase_durations=None, layout=None, route_file=None, end_time=
         close_conn(conn)
     avg_speed = total_speed_samples / n_speed_samples if n_speed_samples else 0.0
     return total_wait, avg_speed
-
-
-def replay_simulation(phase_durations, layout, tls_ids, frame_cb, speed_factor,
-                      end_time=None, route_file=None, clock_offset=0.0, control=None, seed=None,
-                      base_plan=None, shifts=None):
-    """Odtwarza przebieg w podglądzie aplikacji (klatki przekazywane przez frame_cb).
-    clock_offset: przesunięcie, dzięki któremu podgląd pokazuje godzinę z okna, a nie czas symulacji."""
-    cmd = ["sumo", "-n", NET_FILE, "-r", route_file, "--no-step-log"]
-    if seed is not None:
-        cmd += ["--seed", str(seed)]
-    conn = start_sumo(cmd, "replay")
-    try:
-        if base_plan:
-            apply_plan(conn, base_plan)
-        if phase_durations is not None and layout is not None:
-            apply_durations(layout, phase_durations, conn)
-        if shifts:
-            apply_cycle_shifts(conn, shifts)
-        tracker = VehicleTracker(conn)
-        pacer = FramePacer(speed_factor)
-        while True:
-            if control is not None and control.checkpoint():
-                pacer.reset(conn.simulation.getTime())
-            if not end_time and conn.simulation.getMinExpectedNumber() <= 0:
-                break
-            conn.simulationStep()
-            t = conn.simulation.getTime()
-            results = tracker.update()
-            if pacer.due():
-                frame_cb(build_frame(conn, results, tls_ids, t + clock_offset))
-            pacer.throttle(t)
-            if end_time and t >= end_time:
-                break
-    finally:
-        close_conn(conn)

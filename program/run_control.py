@@ -117,6 +117,7 @@ class FinishableMixin:
         self._finish_requested = threading.Event()
         self._finish_lock = threading.Lock()
         self._phase = "setup"
+        self._abort = False
         self._paused_acc = 0.0          # czas pauzy z poprzednich obiektów RunControl (po wymianie przy zakończeniu)
 
     def _paused_total(self):
@@ -132,6 +133,12 @@ class FinishableMixin:
             self.control.cancel()
             return True
 
+    def request_abort(self):
+        """Natychmiastowe przerwanie, także w trakcie walidacji i obliczeń końcowych."""
+        with self._finish_lock:
+            self._abort = True
+            self.control.cancel()
+
     def _begin_final_phase(self):
         """Po treningu. Jeśli zażądano zakończenia, dotychczasowe zdarzenia sterujące są już anulowane,
         więc tworzy nowe i nową pulę procesów, żeby dokończyć walidację i zapis."""
@@ -144,4 +151,6 @@ class FinishableMixin:
                 running = self._ctx.Event()
                 running.set()
                 self.control = RunControl(running, self._ctx.Event())
+                if self._abort:
+                    self.control.cancel()
                 self._pool = make_pool(self._ctx, self.n_processes, self.control)

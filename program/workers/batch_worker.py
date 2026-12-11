@@ -11,7 +11,6 @@ from sumo_utils import (start_sumo, close_conn, build_tls_layout, build_baseline
                         read_program_snapshot, vector_to_durations,
                         format_time_of_day, run_stamp)
 from run_control import RunControl, StopRequested, make_pool, FinishableMixin, ActiveClock
-from simulation import replay_simulation
 from algorithms import ALGORITHMS, project_sum, describe_algo_params
 from layout_io import save_layout_file, apply_plan, check_plan_against_net, build_run_plan
 from demand import generate_window_scenarios
@@ -22,11 +21,10 @@ from workers.tasks import _batch_eval_task
 class BatchOptimizationWorker(FinishableMixin, QThread):
     log_signal = Signal(str)
     progress_signal = Signal(int, int, float)
-    frame_signal = Signal(object)
     finished_signal = Signal(object, float, float, float)
 
     def __init__(self, algo_name, n_particles, n_iterations, bound_lo, bound_hi,
-                 show_best_each_iter, speed_factor, tls_candidates, window_spec=None,
+                 tls_candidates, window_spec=None,
                  noise=8.0, patience=8, n_processes=2, coordination="none", algo_params=None):
         super().__init__()
         # none = tylko czasy faz; both = czasy faz + przesunięcia cykli (stała długość cyklu); offsets = tylko przesunięcia
@@ -36,8 +34,6 @@ class BatchOptimizationWorker(FinishableMixin, QThread):
                     "n_random": 1, "patience": patience}
         self.cfg.update(algo_params or {})        # parametry wybranego algorytmu z interfejsu
         self.bounds = (bound_lo, bound_hi)
-        self.show_best_each_iter = show_best_each_iter
-        self.speed_factor = speed_factor
         self.tls_candidates = tls_candidates
         self.window_spec = window_spec    # wymagane: profil natężenia, okno godzin, rozgrzewka, mnożnik, opcjonalnie plan
         self.n_processes = n_processes
@@ -69,7 +65,9 @@ class BatchOptimizationWorker(FinishableMixin, QThread):
         try:
             result = self._run()
         except StopRequested:
-            if self._finish_requested.is_set():
+            if self._abort:
+                self.log("Przerwano na żądanie.")
+            elif self._finish_requested.is_set():
                 self.log("Zakończono na żądanie, zanim zebrano jakiekolwiek wyniki — nic nie zapisano.")
             elif self.best_so_far is not None:
                 self.log(f"Anulowano. Najlepszy wynik do tej chwili: {self.best_so_far:.0f} (nie zapisano).")
@@ -228,13 +226,6 @@ class BatchOptimizationWorker(FinishableMixin, QThread):
         start_vector, lo_vec, hi_vec, groups = self._setup_search(layout, baseline_vector, base_durations)
         self.cfg["groups"] = groups
 
-        def replay(vector, end_time):
-            dur, shifts = self._prepare(vector)
-            replay_simulation(dur, layout, car_relevant_tls, self.frame_signal.emit, self.speed_factor,
-                              end_time=end_time, route_file=scenario["route_file"],
-                              clock_offset=scenario["clock_offset"], control=self.control,
-                              seed=EVAL_SEEDS[0], base_plan=self._base_plan, shifts=shifts)
-
         self.log(f"Wymiary przeszukiwania: {len(start_vector)} (skrzyżowań do strojenia: {len(groups)})")
         if self.coordination != "none":
             cycles = sorted({round(sum(base_durations[t]), 1) for t in self._off_tls})
@@ -297,8 +288,8 @@ class BatchOptimizationWorker(FinishableMixin, QThread):
         self.progress_signal.emit(0, self.cfg["iterations"], start_score)    # iteracja 0 = wynik początkowy
         times["wynik bazowy"] = lap.lap()
         self.log(f"Czas: przygotowanie {format_duration(times['przygotowanie'])}, wynik bazowy {format_duration(times['wynik bazowy'])}.")
-        iter_clock = ActiveClock(self._paused_total)       # czas pojedynczych iteracji (bez odtwarzania w podglądzie)
-        train_elapsed, replay_total = [0.0], [0.0]
+        iter_clock = ActiveClock(self._paused_total)       # czas pojedynczych iteracji
+        train_elapsed = [0.0]
 
         iter_scores = []
         state = {"iters": 0, "warned": False}
@@ -310,7 +301,6 @@ class BatchOptimizationWorker(FinishableMixin, QThread):
             iter_scores.extend(out)
             return out
 
-        last_shown_score = [start_score]
 
         def on_iteration(it, total, score, best_vector):
             dt = iter_clock.lap()
@@ -338,13 +328,6 @@ class BatchOptimizationWorker(FinishableMixin, QThread):
             line += f" | czas iteracji: {format_duration(dt)} (od startu treningu: {format_duration(train_elapsed[0])})"
             report_rows.append(row)
             self.log(line)
-            if self.show_best_each_iter and score < last_shown_score[0]:
-                last_shown_score[0] = score
-                self.log("  -> odtwarzam aktualnie najlepszy wynik w podglądzie...")
-                rp = ActiveClock(self._paused_total)
-                replay(best_vector, scenario["preview_end"])
-                replay_total[0] += rp.elapsed()
-            iter_clock.start()          # następna iteracja liczona od tego momentu (bez odtwarzania)
 
         self._phase = "search"
         interrupted = False
@@ -358,10 +341,8 @@ class BatchOptimizationWorker(FinishableMixin, QThread):
             best_vector, best_score = last_best["vector"], last_best["score"]
             interrupted = True
         times["trening"] = lap.lap()
-        times["odtwarzanie"] = replay_total[0]
         self.log(f"Trening trwał {format_duration(times['trening'])} ({state['iters']} iteracji, średnio "
-                 f"{format_duration(train_elapsed[0] / max(state['iters'], 1))} na iterację"
-                 f"{', w tym odtwarzanie w podglądzie ' + format_duration(replay_total[0]) if replay_total[0] else ''}).")
+                 f"{format_duration(train_elapsed[0] / max(state['iters'], 1))} na iterację).")
         self._begin_final_phase()       # po zakończeniu na żądanie tworzy nową pulę, żeby dokończyć walidację i zapis
 
         if interrupted:
@@ -438,8 +419,6 @@ class BatchOptimizationWorker(FinishableMixin, QThread):
             if dts:
                 pairs.append(("Czas iteracji: średni / najkrótszy / najdłuższy",
                               f"{format_duration(sum(dts) / len(dts))} / {format_duration(min(dts))} / {format_duration(max(dts))}"))
-            if times.get("odtwarzanie"):
-                pairs.append(("Odtwarzanie w podglądzie (wliczone w trening)", format_duration(times["odtwarzanie"])))
             for key, label in (("walidacja", "Decyzja i walidacja"), ("ocena końcowa", "Ocena końcowa")):
                 if key in times:
                     pairs.append((label, format_duration(times[key])))
@@ -466,10 +445,5 @@ class BatchOptimizationWorker(FinishableMixin, QThread):
         self.log(f"Czas optymalizacji: łącznie {format_duration(clock.elapsed())} (przygotowanie "
                  f"{format_duration(times['przygotowanie'])}, wynik bazowy {format_duration(times['wynik bazowy'])}, trening "
                  f"{format_duration(times['trening'])}, walidacja {format_duration(times['walidacja'])}, ocena końcowa "
-                 f"{format_duration(times['ocena końcowa'])}); bez końcowego odtwarzania w podglądzie.")
-        if self._finish_requested.is_set():
-            self.log("Pominięto odtwarzanie finalnej symulacji w podglądzie (zakończono na żądanie).")
-        else:
-            self.log("Odtwarzam finalną symulację w podglądzie...")
-            replay(final_vector, scenario["end_time"])
+                 f"{format_duration(times['ocena końcowa'])}).")
         return final_vector, final_score, opt_wait, opt_speed

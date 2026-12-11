@@ -11,7 +11,7 @@ from PySide6.QtCore import Signal, QTime
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 
-from demand import DemandProfile, load_demand_file
+from demand import load_profile, read_rows
 from sumo_utils import format_time_of_day
 
 
@@ -38,8 +38,14 @@ class DemandPanel(QGroupBox):
         buttons.addWidget(self.clear_button)
         left.addLayout(buttons)
 
-        hint = QLabel("Kolumna A — godzina (np. 08:05), kolumna B — natężenie [poj./h] dla całej sieci, "
-                      "punkty co 5 min. Pierwszy wiersz może być nagłówkiem.")
+        self.counts_button = QPushButton("Wczytaj skrzyżowania (opcjonalnie)…")
+        self.counts_button.setToolTip("Wymusza zmierzone manewry. Kolumny: godzina, od, do, liczba. "
+                                      "Działa tylko z plikiem natężeń według klas dróg.")
+        self.counts_button.clicked.connect(self._counts_clicked)
+        left.addWidget(self.counts_button)
+
+        hint = QLabel("Kolumna A — godzina. Dalej albo jedna kolumna z natężeniem całej sieci [poj./h], albo kolumny "
+                      "nazwane klasami dróg (secondary, tertiary, …) z natężeniem na jeden wlot [poj./h].")
         hint.setWordWrap(True)
         left.addWidget(hint)
 
@@ -155,7 +161,7 @@ class DemandPanel(QGroupBox):
         if not path:
             return
         try:
-            profile = DemandProfile(load_demand_file(path))
+            profile = load_profile(path)
         except Exception as e:
             QMessageBox.warning(self, "Nie można wczytać danych", f"{type(e).__name__}: {e}")
             return
@@ -172,6 +178,22 @@ class DemandPanel(QGroupBox):
         self.set_profile(profile, info)
         self.profile_loaded.emit(profile, info)
 
+    def _counts_clicked(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Wczytaj manewry na skrzyżowaniach", "",
+                                              "Excel / CSV (*.xlsx *.xlsm *.csv)")
+        if not path:
+            return
+        try:
+            rows = read_rows(path)
+            self.profile.load_counts(rows[0], rows[1:])
+        except Exception as e:
+            QMessageBox.warning(self, "Nie można wczytać skrzyżowań", f"{type(e).__name__}: {e}")
+            return
+        info = (self.file_label.text().split("\n")[0] +
+                f"\nSkrzyżowania: {os.path.basename(path)}, {len(self.profile.counts)} manewrów")
+        self.file_label.setText(info)
+        self.profile_loaded.emit(self.profile, info)
+
     def _clear_clicked(self):
         self.set_profile(None)
         self.profile_loaded.emit(None, "")
@@ -183,6 +205,7 @@ class DemandPanel(QGroupBox):
         for w in (self.start_edit, self.end_edit, self.mult_spin, self.warmup_spin,
                   self.seed_edit, self.interpolate_checkbox):
             w.setEnabled(p is not None)
+        self.counts_button.setEnabled(getattr(p, "by_class", False))
         ok = False
         if p is None:
             self.status_label.setStyleSheet("color: #c62828;")
@@ -217,6 +240,19 @@ class DemandPanel(QGroupBox):
                     transform=ax.transAxes, color="gray")
             ax.set_xticks([])
             ax.set_yticks([])
+        elif getattr(p, "by_class", False):
+            S = p.STEP
+            for cls in p.used:
+                xs, ys = p.curves[cls]
+                ax.plot(xs / 3600, ys, lw=1.2, label=cls)
+            if not self.interpolate_checkbox.isChecked():
+                for a, b, _n in p.missing_runs():
+                    ax.axvspan(a / 3600, b / 3600, color="red", alpha=0.18)
+            t0, t1 = self.window()
+            ax.axvspan(t0 / 3600, t1 / 3600, color="tab:green" if window_ok else "orange", alpha=0.25)
+            ax.set_xlim(p.first * S / 3600, p.last * S / 3600)
+            ax.set_ylabel("poj./h na wlot")
+            ax.legend(fontsize=7)
         else:
             S = p.STEP
             interp = self.interpolate_checkbox.isChecked()

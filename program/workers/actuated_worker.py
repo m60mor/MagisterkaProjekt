@@ -8,7 +8,7 @@ from sumo_utils import (start_sumo, close_conn, write_actuated_additional, forma
                         read_program_snapshot, apply_cycle_shifts)
 from layout_io import apply_plan, check_plan_against_net, build_run_plan
 from run_control import RunControl, StopRequested
-from simulation import VehicleTracker, FramePacer, BinStats, build_frame
+from simulation import VehicleTracker, BinStats
 from demand import generate_window_routes
 
 
@@ -16,15 +16,13 @@ class ActuatedWorker(QThread):
     """Symulacja z sygnalizacją akomodacyjną (detektory, przedłużanie zielonego) obok wersji stałoczasowej."""
     log_signal = Signal(str)
     bin_signal = Signal(int, str, object, object)
-    frame_signal = Signal(object, object)      # (klatka akomodacyjnej, klatka stałoczasowej)
     summary_signal = Signal(object, object)    # statystyki z całego przebiegu
     finished_signal = Signal()
 
-    def __init__(self, window_spec, params, speed_factor, tls_candidates):
+    def __init__(self, window_spec, params, tls_candidates):
         super().__init__()
         self.window_spec = window_spec
         self.params = params
-        self.speed_factor = speed_factor
         self.tls_candidates = tls_candidates
         self.control = RunControl()
 
@@ -114,7 +112,6 @@ class ActuatedWorker(QThread):
 
             act_tracker = VehicleTracker(act)
             base_tracker = VehicleTracker(base)
-            pacer = FramePacer(self.speed_factor)
             act_bin, base_bin = BinStats(), BinStats()
             act_total, base_total = BinStats(), BinStats()
             current_bin = 0
@@ -123,8 +120,7 @@ class ActuatedWorker(QThread):
 
             while True:
                 try:
-                    if self.control.checkpoint():
-                        pacer.reset(act.simulation.getTime())
+                    self.control.checkpoint()
                 except StopRequested:
                     self.log("Zatrzymano na żądanie.")
                     break
@@ -154,10 +150,6 @@ class ActuatedWorker(QThread):
                     base_bin.reset()
                     current_bin += 1
 
-                if pacer.due():
-                    self.frame_signal.emit(build_frame(act, a_res, tls_ids, t + clock_offset),
-                                           build_frame(base, b_res, tls_ids, t + clock_offset))
-                pacer.throttle(t)
 
                 if t >= sim_end:
                     self.log("Osiągnięto koniec okna godzin.")

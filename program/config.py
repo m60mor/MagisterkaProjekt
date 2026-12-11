@@ -13,7 +13,7 @@ else:
 
 # katalog projektu (config.py leży w korzeniu projektu)
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-NET_FILE = os.path.join(SCRIPT_DIR, "GliwiceMid.net.xml")
+NET_FILE = os.path.join(SCRIPT_DIR, "WarszawaM.net.xml")
 OUTPUT_DIR = os.path.join(SCRIPT_DIR, "tls_settings")
 STATE_DIR = os.path.join(SCRIPT_DIR, "tmp_states")
 
@@ -50,7 +50,7 @@ ACT_PARAM_BOUNDS = (
 
 # natężenie ruchu z Excela/CSV i okno godzin (wymagane we wszystkich trybach)
 WINDOW_ROUTE_FILE = os.path.join(DATA_DIR, "GliwiceMid_window.rou.xml")
-OD_POOL_FILE = os.path.join(DATA_DIR, "od_pool.trips.xml")
+OD_POOL_FILE = os.path.join(DATA_DIR, f"od_pool_{os.path.basename(NET_FILE)}.trips.xml")
 TEMP_TRIPS_FILE = os.path.join(DATA_DIR, "temp_window.trips.xml")
 
 # format pliku z układem świateł

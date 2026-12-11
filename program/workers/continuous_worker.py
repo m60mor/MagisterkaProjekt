@@ -14,7 +14,7 @@ from sumo_utils import (start_sumo, close_conn, build_tls_layout, build_baseline
                         apply_durations, read_program_snapshot, vector_to_durations,
                         format_time_of_day, run_stamp)
 from run_control import RunControl, StopRequested, make_pool, ActiveClock
-from simulation import VehicleTracker, FramePacer, BinStats, build_frame
+from simulation import VehicleTracker, BinStats
 from algorithms import ALGORITHMS, describe_algo_params
 from layout_io import save_layout_file, apply_plan, check_plan_against_net, build_run_plan
 from demand import generate_window_routes
@@ -25,12 +25,11 @@ from workers.tasks import _eval_task
 class ContinuousWorker(QThread):
     log_signal = Signal(str)
     bin_signal = Signal(int, str, object, object)
-    frame_signal = Signal(object, object)      # (klatka zoptymalizowanej, klatka bazowej)
     finished_signal = Signal()
 
     def __init__(self, algo_name, n_individuals, n_iterations, n_processes,
                  opt_interval, eval_window, noise, bound_lo, bound_hi,
-                 speed_factor, tls_candidates, window_spec, algo_params=None):
+                 tls_candidates, window_spec, algo_params=None):
         super().__init__()
         self.algo_name = algo_name
         self.cfg = {"n": n_individuals, "iterations": n_iterations, "noise": noise, "n_random": 1}
@@ -39,7 +38,6 @@ class ContinuousWorker(QThread):
         self.opt_interval = opt_interval
         self.eval_window = eval_window
         self.bounds = (bound_lo, bound_hi)
-        self.speed_factor = speed_factor
         self.tls_candidates = tls_candidates
         self.window_spec = window_spec
         self._route_file = None
@@ -207,7 +205,6 @@ class ContinuousWorker(QThread):
 
             live_tracker = VehicleTracker(live)
             base_tracker = VehicleTracker(baseline)
-            pacer = FramePacer(self.speed_factor)
             opt_stats = BinStats()
             base_stats = BinStats()
             current_bin = 0
@@ -229,8 +226,7 @@ class ContinuousWorker(QThread):
                          f"{tune_count[0]} razy, średnio {format_duration(tune_total[0] / max(tune_count[0], 1))})")
 
             while True:
-                if self.control.checkpoint():
-                    pacer.reset(live.simulation.getTime())
+                self.control.checkpoint()
                 live.simulationStep()
                 baseline.simulationStep()
                 t = live.simulation.getTime()
@@ -257,10 +253,6 @@ class ContinuousWorker(QThread):
                     current_bin += 1
                     pending_bin = current_bin
 
-                if pacer.due():
-                    self.frame_signal.emit(build_frame(live, live_res, tls_ids, t + clock_offset),
-                                           build_frame(baseline, base_res, tls_ids, t + clock_offset))
-                pacer.throttle(t)
 
                 if next_opt_time <= t < sim_end - 1:
                     next_opt_time += self.opt_interval
@@ -296,7 +288,6 @@ class ContinuousWorker(QThread):
                         os.remove(state_path)
                     except OSError:
                         pass
-                    pacer.reset(t)   # po dostrajaniu nie nadrabiamy zaległości w czasie rzeczywistym
 
                 # układ obowiązujący na początku nowego przedziału (po ewentualnym dostrojeniu o tej samej godzinie)
                 if pending_bin is not None:

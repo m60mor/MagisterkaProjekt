@@ -33,6 +33,9 @@ netconvert --osm-files KatowiceMid.osm --output-file KatowiceMid.net.xml --keep-
 
 netconvert --osm-files KatowiceMid.osm --output-file KatowiceMid.net.xml --keep-edges.by-vclass passenger --remove-edges.isolated --sidewalks.guess false --crossings.guess false --osm.sidewalks false --osm.crossings false --osm.bike-access false --osm.lane-access false --geometry.remove --roundabouts.guess --ramps.guess --tls.guess-signals --tls.discard-simple --tls.join
 
+
+netconvert --osm-files WarszawaM.osm --output-file WarszawaM.net.xml --keep-edges.by-vclass passenger --remove-edges.isolated --sidewalks.guess false --crossings.guess false --osm.sidewalks false --osm.crossings false --osm.bike-access false --osm.lane-access false --geometry.remove --roundabouts.guess --ramps.guess --tls.guess-signals --tls.discard-simple --tls.join
+
 ___________________________________________
 
 
@@ -60,6 +63,13 @@ randomTrips.py -n KatowiceMid.net.xml -e 500 --period 1.5 --min-distance 300 --f
 randomtrips dla KatowiceM:
 ___________________________
 randomTrips.py -n KatowiceM.net.xml -e 500 --period 1.5 --min-distance 300 --fringe-factor 10 --fringe-threshold 10 --validate -o KatowiceM.rou.xml
+
+
+
+
+warszawa
+_____________________
+randomTrips.py -n WarszawaM.net.xml -e 500 --period 1.5 --min-distance 300 --fringe-factor 10 --fringe-threshold 10 --validate -o WarszawaM.rou.xml
 
 
 

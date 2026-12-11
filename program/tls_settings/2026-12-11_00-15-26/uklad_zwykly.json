@@ -1,0 +1,320 @@
+{
+ "format": "sumo_optimizer_layout",
+ "version": 1,
+ "mode": "zwykly",
+ "window": "07:00-07:30",
+ "source": "optymalizacja rojowa (PSO), tryb zwykły",
+ "tls": {
+  "GS_60937005": {
+   "states": [
+    "rrrGGGgrrrGGgg",
+    "rrryyyyrrryyyy",
+    "GggrrrrGGgrrrr",
+    "yggrrrryygrrrr",
+    "rGGrrrrrrGrrrr",
+    "ryyrrrrrryrrrr"
+   ]
+  },
+  "GS_248564707": {
+   "states": [
+    "rrrrGGGggrrrrGGGgg",
+    "rrrryyyyyrrrryyyyy",
+    "GGggrrrrrGGggrrrrr",
+    "yyyyrrrrryyyyrrrrr"
+   ]
+  },
+  "GS_32629259": {
+   "states": [
+    "GGGGgrrrrrrG",
+    "yyyyyrrrrrry",
+    "rrrrrGGGGGGr",
+    "rrrrryyyyyyr"
+   ]
+  },
+  "GS_32049248": {
+   "states": [
+    "GGgrrrG",
+    "yyyrrry",
+    "rrrGGGr",
+    "rrryyyr"
+   ]
+  },
+  "GS_255304600": {
+   "states": [
+    "rrrGGggGGGg",
+    "rrryyyyyyyy",
+    "GGGrrrrrrrr",
+    "yyyrrrrrrrr"
+   ]
+  },
+  "GS_32892151": {
+   "states": [
+    "rrrrGGGggrrrrrGGGgg",
+    "rrrryyyggrrrrryyygg",
+    "rrrrrrrGGrrrrrrrrGG",
+    "rrrrrrryyrrrrrrrryy",
+    "GGggrrrrrGGGggrrrrr",
+    "yyggrrrrryyyggrrrrr",
+    "rrGGrrrrrrrrGGrrrrr",
+    "rryyrrrrrrrryyrrrrr"
+   ]
+  },
+  "GS_248564705": {
+   "states": [
+    "rrrGGggGGGg",
+    "rrryyyyyyyy",
+    "GGGrrrrrrrr",
+    "yyyrrrrrrrr"
+   ]
+  },
+  "GS_246806033": {
+   "states": [
+    "GGGgrrrGGgg",
+    "yyyyrrryyyy",
+    "rrrrGGGrrrr",
+    "rrrryyyrrrr"
+   ]
+  },
+  "GS_32629354": {
+   "states": [
+    "Grrr",
+    "yrrr",
+    "rGGG",
+    "ryyy"
+   ]
+  },
+  "GS_1300074787": {
+   "states": [
+    "GGrr",
+    "yyrr",
+    "rrGG",
+    "rryy"
+   ]
+  },
+  "GS_105757899": {
+   "states": [
+    "GGrrr",
+    "yyrrr",
+    "rrGGG",
+    "rryyy"
+   ]
+  },
+  "GS_32629352": {
+   "states": [
+    "GGGGrrrrr",
+    "yyyyrrrrr",
+    "rrrrGGGGG",
+    "rrrryyyyy"
+   ]
+  },
+  "GS_60937003": {
+   "states": [
+    "GGrrrr",
+    "yyrrrr",
+    "rrGGGG",
+    "rryyyy"
+   ]
+  },
+  "GS_32572229": {
+   "states": [
+    "GGGGGrrrrr",
+    "yyyyyrrrrr",
+    "rrrrrGGGGG",
+    "rrrrryyyyy"
+   ]
+  },
+  "GS_32572231": {
+   "states": [
+    "GGGGGrrrrr",
+    "yyyyyrrrrr",
+    "rrrrrGGGGG",
+    "rrrrryyyyy"
+   ]
+  },
+  "GS_32572230": {
+   "states": [
+    "GGGGGrrrrr",
+    "yyyyyrrrrr",
+    "rrrrrGGGGG",
+    "rrrrryyyyy"
+   ]
+  },
+  "GS_32892158": {
+   "states": [
+    "GGG"
+   ]
+  },
+  "GS_32629253": {
+   "states": [
+    "GGrrrr",
+    "yyrrrr",
+    "rrGGGG",
+    "rryyyy"
+   ]
+  },
+  "GS_32572228": {
+   "states": [
+    "GGGGGrrrrr",
+    "yyyyyrrrrr",
+    "rrrrrGGGGG",
+    "rrrrryyyyy"
+   ]
+  }
+ },
+ "layouts": [
+  {
+   "from": "07:00",
+   "to": "07:30",
+   "durations": {
+    "GS_60937005": [
+     38.0,
+     3.0,
+     37.0,
+     3.0,
+     6.0,
+     3.0
+    ],
+    "GS_248564707": [
+     42.0,
+     3.0,
+     42.0,
+     3.0
+    ],
+    "GS_32629259": [
+     42.0,
+     3.0,
+     42.0,
+     3.0
+    ],
+    "GS_32049248": [
+     42.0,
+     3.0,
+     42.0,
+     3.0
+    ],
+    "GS_255304600": [
+     42.0,
+     3.0,
+     42.0,
+     3.0
+    ],
+    "GS_32892151": [
+     33.0,
+     3.0,
+     6.0,
+     3.0,
+     33.0,
+     3.0,
+     6.0,
+     3.0
+    ],
+    "GS_248564705": [
+     42.0,
+     3.0,
+     42.0,
+     3.0
+    ],
+    "GS_246806033": [
+     42.0,
+     3.0,
+     42.0,
+     3.0
+    ],
+    "GS_32629354": [
+     42.0,
+     3.0,
+     42.0,
+     3.0
+    ],
+    "GS_1300074787": [
+     42.0,
+     3.0,
+     42.0,
+     3.0
+    ],
+    "GS_105757899": [
+     42.0,
+     3.0,
+     42.0,
+     3.0
+    ],
+    "GS_32629352": [
+     42.0,
+     3.0,
+     42.0,
+     3.0
+    ],
+    "GS_60937003": [
+     42.0,
+     3.0,
+     42.0,
+     3.0
+    ],
+    "GS_32572229": [
+     42.0,
+     3.0,
+     42.0,
+     3.0
+    ],
+    "GS_32572231": [
+     42.0,
+     3.0,
+     42.0,
+     3.0
+    ],
+    "GS_32572230": [
+     42.0,
+     3.0,
+     42.0,
+     3.0
+    ],
+    "GS_32892158": [
+     90.0
+    ],
+    "GS_32629253": [
+     42.0,
+     3.0,
+     42.0,
+     3.0
+    ],
+    "GS_32572228": [
+     42.0,
+     3.0,
+     42.0,
+     3.0
+    ]
+   }
+  }
+ ],
+ "scenario": {
+  "window": "07:00-07:30",
+  "warmup_s": 0,
+  "multiplier": 1.0,
+  "traffic_seeds": [
+   42,
+   21
+  ],
+  "coordination": "both"
+ },
+ "offsets_s": {
+  "GS_60937005": 0.0,
+  "GS_248564707": 0.0,
+  "GS_32629259": 0.0,
+  "GS_32049248": 0.0,
+  "GS_255304600": 0.0,
+  "GS_32892151": 0.0,
+  "GS_248564705": 0.0,
+  "GS_246806033": 0.0,
+  "GS_32629354": 0.0,
+  "GS_1300074787": 0.0,
+  "GS_105757899": 0.0,
+  "GS_32629352": 0.0,
+  "GS_60937003": 0.0,
+  "GS_32572229": 0.0,
+  "GS_32572231": 0.0,
+  "GS_32572230": 0.0,
+  "GS_32892158": 0.0,
+  "GS_32629253": 0.0,
+  "GS_32572228": 0.0
+ }
+}

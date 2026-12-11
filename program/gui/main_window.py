@@ -130,19 +130,12 @@ class MainWindow(QMainWindow):
         self.noise_spin.setToolTip("O ile sekund wolno zmienić fazy na losowo wybranych skrzyżowaniach w populacji startowej.")
         form.addRow("Rozrzut początkowy:", self.noise_spin)
 
-        self.swarm_speed_combo = make_speed_combo(60)
-        form.addRow("Tempo podglądu:", self.swarm_speed_combo)
-
         # tylko tryb zwykły
         self.patience_spin = QSpinBox()
         self.patience_spin.setRange(0, 100)
         self.patience_spin.setValue(8)
         self.patience_spin.setToolTip("Po ilu iteracjach bez poprawy zatrzymać optymalizację (0 = nigdy).")
         form.addRow("Cierpliwość (iteracje bez poprawy):", self.patience_spin)
-
-        self.show_best_checkbox = QCheckBox("Odtwarzaj najlepszy wynik w podglądzie po każdej poprawie")
-        self.show_best_checkbox.setChecked(True)
-        form.addRow("", self.show_best_checkbox)
 
         self.coord_combo = QComboBox()
         self.coord_combo.addItem("Tylko czasy faz", "none")
@@ -171,7 +164,7 @@ class MainWindow(QMainWindow):
         form.addRow("Okno oceny kandydata:", self.eval_window_spin)
 
         controls_box.setLayout(form)
-        self._mode_widgets = {"normal": [self.patience_spin, self.show_best_checkbox, self.coord_combo],
+        self._mode_widgets = {"normal": [self.patience_spin, self.coord_combo],
                               "continuous": [self.opt_interval_spin, self.eval_window_spin]}
 
         self.swarm_demand = DemandPanel()
@@ -198,35 +191,22 @@ class MainWindow(QMainWindow):
         buttons_row.addWidget(self.swarm_finish_button, 1)
         layout.addLayout(buttons_row)
 
-        # --- strona trybu zwykłego: podgląd + wykres iteracja/czas oczekiwania ---
+        # --- strona trybu zwykłego: wykres iteracja/czas oczekiwania ---
         page_normal = QWidget()
         pl = QHBoxLayout(page_normal)
         pl.setContentsMargins(0, 0, 0, 0)
-        self.batch_view = NetworkView(self.geom, "Podgląd symulacji")
-        self.batch_view.set_tls(self.geom.car_tls_ids)
         self.batch_figure = Figure(figsize=(5, 3))
         self.batch_canvas = FigureCanvasQTAgg(self.batch_figure)
         self.batch_ax = self.batch_figure.add_subplot(111)
         self._reset_batch_chart()
-        pl.addWidget(self.batch_view, 3)
-        pl.addWidget(self.batch_canvas, 2)
+        pl.addWidget(self.batch_canvas)
 
-        # --- strona trybu ciągłego: dwa widoki + tabela czasu ---
+        # --- strona trybu ciągłego: tabela czasu ---
         page_cont = QWidget()
         cl = QVBoxLayout(page_cont)
         cl.setContentsMargins(0, 0, 0, 0)
-        self.opt_view = NetworkView(self.geom, "Zoptymalizowana")
-        self.base_view = NetworkView(self.geom, "Bazowa")
-        for v in (self.opt_view, self.base_view):
-            v.set_tls(self.geom.car_tls_ids)
-        self.opt_view.viewChanged.connect(self.base_view.set_view)
-        self.base_view.viewChanged.connect(self.opt_view.set_view)
-        views_row = QHBoxLayout()
-        views_row.addWidget(self.opt_view)
-        views_row.addWidget(self.base_view)
-        cl.addLayout(views_row, 3)
         self.day_table = make_time_table("Optym.", "Bazowa")
-        cl.addWidget(self.day_table, 2)
+        cl.addWidget(self.day_table)
 
         self.swarm_stack = QStackedWidget()
         self.swarm_stack.addWidget(page_normal)
@@ -350,6 +330,8 @@ class MainWindow(QMainWindow):
         self.swarm_pause_button.setEnabled(running)
         self.swarm_finish_button.setEnabled(running)
         if not running:
+            self.swarm_finish_button.setText("Zakończ")
+        if not running:
             self.swarm_pause_button.setText("Wstrzymaj")
 
     def swarm_log(self, msg):
@@ -379,15 +361,12 @@ class MainWindow(QMainWindow):
 
     def _start_batch(self, spec):
         self._reset_batch_chart()
-        self.batch_view.clear_frame()
         self.batch_worker = BatchOptimizationWorker(
             algo_name=self.algo_combo.currentText(),
             n_particles=self.swarm_n_spin.value(),
             n_iterations=self.swarm_iter_spin.value(),
             bound_lo=self.bound_lo_spin.value(),
             bound_hi=self.bound_hi_spin.value(),
-            show_best_each_iter=self.show_best_checkbox.isChecked(),
-            speed_factor=self.swarm_speed_combo.currentData(),
             tls_candidates=list(self.geom.car_tls_ids),
             window_spec=spec,
             noise=self.noise_spin.value(),
@@ -398,15 +377,12 @@ class MainWindow(QMainWindow):
         )
         self.batch_worker.log_signal.connect(self.swarm_log)
         self.batch_worker.progress_signal.connect(self.update_batch_chart)
-        self.batch_worker.frame_signal.connect(self.batch_view.set_frame)
         self.batch_worker.finished_signal.connect(self.batch_finished)
         self.batch_worker.start()
 
     def _start_continuous(self, spec):
         n_bins = int(math.ceil((spec["t1"] - spec["t0"]) / BIN_SECONDS))
         reset_time_table(self.day_table, n_bins, spec["t0"])
-        self.opt_view.clear_frame()
-        self.base_view.clear_frame()
         self.continuous_worker = ContinuousWorker(
             algo_name=self.algo_combo.currentText(),
             n_individuals=self.swarm_n_spin.value(),
@@ -417,14 +393,12 @@ class MainWindow(QMainWindow):
             noise=self.noise_spin.value(),
             bound_lo=self.bound_lo_spin.value(),
             bound_hi=self.bound_hi_spin.value(),
-            speed_factor=self.swarm_speed_combo.currentData(),
             tls_candidates=list(self.geom.car_tls_ids),
             window_spec=spec,
             algo_params=self.swarm_algo_params.values(),
         )
         self.continuous_worker.log_signal.connect(self.swarm_log)
         self.continuous_worker.bin_signal.connect(self.update_day_table)
-        self.continuous_worker.frame_signal.connect(self.update_continuous_views)
         self.continuous_worker.finished_signal.connect(self.continuous_finished)
         self.continuous_worker.start()
 
@@ -434,8 +408,13 @@ class MainWindow(QMainWindow):
     def finish_swarm_clicked(self):
         worker = self._swarm_worker()
         if worker is not None and worker.isRunning():
-            self.swarm_log("Kończenie: przerywam i zapisuję najlepszy dotychczasowy wynik...")
-            self.swarm_finish_button.setEnabled(False)
+            if self.swarm_finish_button.text() == "Przerwij" and hasattr(worker, "request_abort"):
+                self.swarm_finish_button.setEnabled(False)
+                self.swarm_log("Przerywam obliczenia końcowe...")
+                worker.request_abort()
+                return
+            self.swarm_log("Kończenie: przerywam trening i liczę wynik końcowy. „Przerwij” pomija te obliczenia.")
+            self.swarm_finish_button.setText("Przerwij")
             worker.request_finish()
 
     def _reset_batch_chart(self):
@@ -474,10 +453,6 @@ class MainWindow(QMainWindow):
             self.swarm_log(f"\n--- Zakończono ---\nWybrany wynik: {best_score:.3f}")
         self._swarm_active = False
         self._refresh_swarm_buttons()
-
-    def update_continuous_views(self, opt_frame, base_frame):
-        self.opt_view.set_frame(opt_frame)
-        self.base_view.set_frame(base_frame)
 
     def update_day_table(self, bin_index, label, opt, base):
         if 0 <= bin_index < self.day_table.rowCount():
@@ -523,9 +498,6 @@ class MainWindow(QMainWindow):
         controls_box = QGroupBox("Parametry sygnalizacji akomodacyjnej")
         cols = QHBoxLayout()
         left, right = QFormLayout(), QFormLayout()
-
-        self.act_speed_combo = make_speed_combo(60)
-        left.addRow("Tempo podglądu:", self.act_speed_combo)
 
         self.act_min_pct_spin = QDoubleSpinBox()
         self.act_min_pct_spin.setRange(10, 100)
@@ -655,17 +627,6 @@ class MainWindow(QMainWindow):
         buttons_row.addWidget(self.act_stop_button, 1)
         layout.addLayout(buttons_row)
 
-        self.act_view = NetworkView(self.geom, "Akomodacyjna")
-        self.act_base_view = NetworkView(self.geom, "Stałoczasowa (bazowa)")
-        for v in (self.act_view, self.act_base_view):
-            v.set_tls(self.geom.car_tls_ids)
-        self.act_view.viewChanged.connect(self.act_base_view.set_view)
-        self.act_base_view.viewChanged.connect(self.act_view.set_view)
-        views_row = QHBoxLayout()
-        views_row.addWidget(self.act_view)
-        views_row.addWidget(self.act_base_view)
-        layout.addLayout(views_row, 3)
-
         self.act_summary_label = QLabel("")
         self.act_summary_label.setWordWrap(True)
         layout.addWidget(self.act_summary_label)
@@ -696,6 +657,7 @@ class MainWindow(QMainWindow):
             self.act_pause_button.setText("Wstrzymaj")
         if not opt:
             self.actopt_pause_button.setText("Wstrzymaj")
+            self.actopt_finish_button.setText("Zakończ")
 
     def act_log(self, msg):
         self.act_log_output.append(msg)
@@ -713,8 +675,6 @@ class MainWindow(QMainWindow):
         self._refresh_act_buttons()
         self.act_log_output.clear()
         self.act_summary_label.setText("")
-        self.act_view.clear_frame()
-        self.act_base_view.clear_frame()
         n_bins = int(math.ceil((spec["t1"] - spec["t0"]) / BIN_SECONDS))
         reset_time_table(self.act_table, n_bins, spec["t0"])
 
@@ -722,12 +682,10 @@ class MainWindow(QMainWindow):
         self.actuated_worker = ActuatedWorker(
             window_spec=spec,
             params=params,
-            speed_factor=self.act_speed_combo.currentData(),
             tls_candidates=list(self.geom.car_tls_ids),
         )
         self.actuated_worker.log_signal.connect(self.act_log)
         self.actuated_worker.bin_signal.connect(self.update_act_table)
-        self.actuated_worker.frame_signal.connect(self.update_act_views)
         self.actuated_worker.summary_signal.connect(self.show_act_summary)
         self.actuated_worker.finished_signal.connect(self.actuated_finished)
         self.actuated_worker.start()
@@ -777,8 +735,13 @@ class MainWindow(QMainWindow):
     def finish_actuated_opt(self):
         worker = self.actopt_worker
         if worker is not None and worker.isRunning():
-            self.act_log("Kończenie: przerywam i zapisuję najlepszy dotychczasowy wynik...")
-            self.actopt_finish_button.setEnabled(False)
+            if self.actopt_finish_button.text() == "Przerwij" and hasattr(worker, "request_abort"):
+                self.actopt_finish_button.setEnabled(False)
+                self.act_log("Przerywam obliczenia końcowe...")
+                worker.request_abort()
+                return
+            self.act_log("Kończenie: przerywam trening i liczę wynik końcowy. „Przerwij” pomija te obliczenia.")
+            self.actopt_finish_button.setText("Przerwij")
             worker.request_finish()
 
     def actuated_opt_finished(self, params):
@@ -801,10 +764,6 @@ class MainWindow(QMainWindow):
 
     def pause_actuated_clicked(self):
         self._toggle_pause(self.actuated_worker, self.act_pause_button, self.act_log)
-
-    def update_act_views(self, act_frame, base_frame):
-        self.act_view.set_frame(act_frame)
-        self.act_base_view.set_frame(base_frame)
 
     def update_act_table(self, bin_index, label, a, b):
         if 0 <= bin_index < self.act_table.rowCount():

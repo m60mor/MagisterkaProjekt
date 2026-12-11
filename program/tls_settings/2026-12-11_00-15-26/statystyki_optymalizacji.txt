@@ -1,0 +1,50 @@
+Statystyki optymalizacji rojowej (PSO), tryb zwykły
+===================================================
+
+Ustawienia
+----------
+Data i godzina uruchomienia : 2026-12-10 23:58:58
+Algorytm                    : PSO
+Parametry algorytmu         : pso_w0=0.5, pso_w1=0.5, pso_neighbors=0, pso_stagnation=0
+Liczba osobników            : 30
+Liczba iteracji (maks.)     : 12
+Cierpliwość                 : 8
+Rozrzut początkowy [s]      : 8.0
+Procesy równoległe          : 11
+Okno godzin                 : 07:00-07:30
+Rozgrzewka                  : 0 min
+Mnożnik natężenia           : 1.00
+Ziarna ruchu                : [42, 21]
+Ziarna oceny                : (11, 22)
+Ziarna walidacji            : (33, 44)
+Przebiegów na kandydata     : 4
+Koordynacja skrzyżowań      : both
+Zakres czasu fazy [s]       : 10 - 60
+Wymiary przeszukiwania      : 56
+Próg poprawy (MIN_GAIN)     : 0%
+Układ bazowy                : programy świateł z sieci
+
+Wynik bazowy (punkt odniesienia, iteracja 0): 120032812
+
+Statystyki iteracji
+-------------------
+(brak iteracji)
+
+* Wyniki to łączny czas oczekiwania pojazdów w oknie (mniej = lepiej), średnia z 4 przebiegów. Kolumny Min, Średnia i Maks opisują oceny wszystkich kandydatów w danej iteracji.
+* Zakończono na żądanie po 0 z 12 iteracji: wynik pochodzi z najlepszego rozwiązania dotychczas znalezionego.
+
+Wynik końcowy
+-------------
+Najlepszy wynik z treningu              : 120032812 (+0.0% względem bazowego)
+Decyzja                                 : poprawa poniżej progu 0% - zostają ustawienia bazowe (walidacji nie wykonano)
+Wybrane ustawienia                      : bazowe
+Wynik wybranych ustawień (ziarna oceny) : 120032812
+Plik układu świateł                     : C:\Users\user\Desktop\MagisterkaProjekt\program\tls_settings\2026-12-11_00-15-26\uklad_zwykly.json
+
+Czas działania
+--------------
+Całkowity czas optymalizacji (bez pauz) : 16 min 31 s
+Przygotowanie (trasy, odczyt programów) : 3.1 s
+Wynik bazowy                            : 3 min 40 s
+Trening (wszystkie iteracje)            : 12 min 48 s
+Decyzja i walidacja                     : 0.0 s

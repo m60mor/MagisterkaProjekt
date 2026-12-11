@@ -8,6 +8,8 @@ import numpy as np
 
 from config import (NET_FILE, OD_POOL_FILE, WINDOW_ROUTE_FILE, TEMP_TRIPS_FILE, DATA_DIR)
 from sumo_utils import format_time_of_day, parse_time_cell
+import class_demand
+from class_demand import ClassProfile, CLASSES
 
 import sumolib
 
@@ -27,34 +29,38 @@ def parse_number(cell):
     return v if (math.isfinite(v) and v >= 0) else None
 
 
-def load_demand_file(path):
-    """Wczytuje punkty (sekundy od północy, natężenie) z pliku .xlsx/.xlsm/.csv (kolumna A: godzina, B: natężenie).
-    Wiersze, których nie da się odczytać (np. nagłówek), są pomijane."""
+def read_rows(path):
+    """Wszystkie wiersze pliku .xlsx/.xlsm/.csv."""
     ext = os.path.splitext(path)[1].lower()
-    rows = []
     if ext in (".xlsx", ".xlsm"):
         import openpyxl
         wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
         try:
-            for row in wb.active.iter_rows(values_only=True):
-                if row and len(row) >= 2:
-                    rows.append((row[0], row[1]))
+            return [list(r) for r in wb.active.iter_rows(values_only=True)]
         finally:
             wb.close()
-    elif ext == ".csv":
+    if ext == ".csv":
         import csv
         with open(path, newline="", encoding="utf-8-sig") as f:
-            sample = f.read(4096)
+            first = f.readline()
             f.seek(0)
-            try:
-                dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
-            except csv.Error:
-                dialect = csv.excel
-            for row in csv.reader(f, dialect):
-                if len(row) >= 2:
-                    rows.append((row[0], row[1]))
-    else:
-        raise ValueError("Obsługiwane formaty: .xlsx, .xlsm, .csv (starszy .xls zapisz jako .xlsx).")
+            delimiter = max(";\t,", key=first.count)
+            return list(csv.reader(f, delimiter=delimiter))
+    raise ValueError("Obsługiwane formaty: .xlsx, .xlsm, .csv (starszy .xls zapisz jako .xlsx).")
+
+
+def load_profile(path):
+    """Plik z kolumnami nazwanymi jak klasy dróg -> ClassProfile, inaczej dawny format (godzina, natężenie)."""
+    rows = read_rows(path)
+    if rows and any(str(c or "").strip().lower() in CLASSES for c in rows[0][1:]):
+        return ClassProfile(rows[0], rows[1:])
+    return DemandProfile(load_demand_file(path))
+
+
+def load_demand_file(path):
+    """Wczytuje punkty (sekundy od północy, natężenie) z pliku .xlsx/.xlsm/.csv (kolumna A: godzina, B: natężenie).
+    Wiersze, których nie da się odczytać (np. nagłówek), są pomijane."""
+    rows = [(r[0], r[1]) for r in read_rows(path) if len(r) >= 2]
     points = []
     for t_cell, v_cell in rows:
         t, v = parse_time_cell(t_cell), parse_number(v_cell)
@@ -158,6 +164,8 @@ def generate_window_routes(profile, t0, t1, warmup, multiplier, log, seed=42,
     import subprocess
     route_file = route_file or WINDOW_ROUTE_FILE
     trips_file = trips_file or TEMP_TRIPS_FILE
+    if getattr(profile, "by_class", False):
+        return class_demand.generate(profile, t0, t1, warmup, multiplier, log, seed, route_file, trips_file)
     od_pool = load_od_pool(log)
     sim_end = warmup + (t1 - t0)
     offset = t0 - warmup
